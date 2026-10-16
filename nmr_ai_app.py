@@ -6,6 +6,7 @@ import os
 import pickle
 import numpy as np
 import scipy
+from style_presets import init_default, render_preset_ui
 
 # nmrglueの古い依存関係(scipy.pi)エラーに対する一時的なモンキーパッチ
 try:
@@ -243,8 +244,12 @@ else:
 if data_dict:
     # --- Sidebar settings ---
     if st.sidebar.button("🔄 設定を初期状態に戻す"):
+        # プロジェクト読込中は last_loaded_project を残さないと、直後にプロジェクトの設定が再適用されてしまう
+        loaded_project = st.session_state.get('last_loaded_project')
         for key in list(st.session_state.keys()):
             del st.session_state[key]
+        if loaded_project is not None:
+            st.session_state['last_loaded_project'] = loaded_project
         st.rerun()
 
     st.sidebar.divider()
@@ -255,6 +260,14 @@ if data_dict:
         st.session_state.ordered_files = file_names
 
     st.sidebar.markdown("ファイルの順番を「▲」「▼」で入れ替え、✔で表示/非表示を切り替えられます。")
+
+    def swap_files(i, j):
+        # 並べ替え時はYオフセットも入れ替え、上下の位置はそのままに中身のファイルだけが入れ替わるようにする
+        lst = st.session_state.ordered_files
+        ka, kb = f"y_offset_pos_{lst[i]}", f"y_offset_pos_{lst[j]}"
+        if ka in st.session_state and kb in st.session_state:
+            st.session_state[ka], st.session_state[kb] = st.session_state[kb], st.session_state[ka]
+        lst[i], lst[j] = lst[j], lst[i]
 
     ordered_files = []
     for i, filename in enumerate(st.session_state.ordered_files):
@@ -267,12 +280,12 @@ if data_dict:
         with col2:
             if i > 0:
                 if st.button("▲", key=f"up_{filename}"):
-                    st.session_state.ordered_files[i-1], st.session_state.ordered_files[i] = st.session_state.ordered_files[i], st.session_state.ordered_files[i-1]
+                    swap_files(i - 1, i)
                     st.rerun()
         with col3:
             if i < len(st.session_state.ordered_files) - 1:
                 if st.button("▼", key=f"down_{filename}"):
-                    st.session_state.ordered_files[i+1], st.session_state.ordered_files[i] = st.session_state.ordered_files[i], st.session_state.ordered_files[i+1]
+                    swap_files(i, i + 1)
                     st.rerun()
 
     st.sidebar.header("🎨 グラフ全体設定")
@@ -288,7 +301,24 @@ if data_dict:
         st.sidebar.error("左端(最大値)は右端(最小値)より大きい値を指定してください。")
         x_range_max = x_range_min + 1.0
 
-    tick_interval = st.sidebar.number_input("横軸メモリの間隔", min_value=0.1, max_value=10.0, value=1.0, step=0.5, key="ui_tick_interval")
+    # スタイルプリセットの対象となる設定の初期値
+    style_defaults = {
+        "ui_tick_interval": 1.0,
+        "ui_show_legend": True,
+        "ui_title_font": 20,
+        "ui_tick_font": 18,
+        "ui_legend_font": 14,
+        "ui_line_width": 1.5,
+        "ui_peak_line_width": 1.0,
+        "ui_show_yaxis": False,
+        "ui_img_format": "svg",
+        "ui_export_width": 800,
+        "ui_export_height": 400,
+    }
+    for k, v in style_defaults.items():
+        init_default(k, v)
+
+    tick_interval = st.sidebar.number_input("横軸メモリの間隔", min_value=0.1, max_value=10.0, step=0.5, key="ui_tick_interval")
 
     st.sidebar.subheader("📏 データ標準化 (指定ピーク基準)")
     norm_enable = st.sidebar.checkbox("指定した範囲のピークで強度を揃える", value=False, key="norm_enable")
@@ -302,7 +332,7 @@ if data_dict:
     st.sidebar.divider()
 
     st.sidebar.subheader("凡例の設定")
-    show_legend_ui = st.sidebar.checkbox("グラフ右上の凡例を表示", value=True, key="ui_show_legend")
+    show_legend_ui = st.sidebar.checkbox("グラフ右上の凡例を表示", key="ui_show_legend")
 
     st.sidebar.divider()
     with st.sidebar.expander("🛠 詳細設定 (表示範囲・位置・フォント・保存)"):
@@ -321,20 +351,33 @@ if data_dict:
 
         st.divider()
         st.subheader("フォント設定")
-        axis_title_font_size = st.number_input("軸タイトルの文字サイズ", min_value=10, max_value=40, value=20, step=1, key="ui_title_font")
-        axis_tick_font_size = st.number_input("軸ラベル(数値)の文字サイズ", min_value=10, max_value=40, value=18, step=1, key="ui_tick_font")
+        axis_title_font_size = st.number_input("軸タイトルの文字サイズ", min_value=10, max_value=80, step=1, key="ui_title_font")
+        axis_tick_font_size = st.number_input("軸ラベル(数値)の文字サイズ", min_value=10, max_value=80, step=1, key="ui_tick_font")
+        legend_font_size = st.number_input("凡例の文字サイズ", min_value=8, max_value=80, step=1, key="ui_legend_font")
 
         st.divider()
-        show_yaxis = st.checkbox("縦軸（強度数値）を表示", value=False, key="ui_show_yaxis")
+        st.subheader("線の設定")
+        line_width = st.number_input("スペクトルの線の太さ", min_value=0.5, max_value=10.0, step=0.5, format="%.1f", key="ui_line_width")
+        peak_line_width = st.number_input("ピークトップ線の太さ", min_value=0.5, max_value=10.0, step=0.5, format="%.1f", key="ui_peak_line_width")
+
+        st.divider()
+        show_yaxis = st.checkbox("縦軸（強度数値）を表示", key="ui_show_yaxis")
 
         st.divider()
         st.header("💾 保存設定")
-        img_format = st.radio("カメラアイコンでの保存形式", ["svg", "png"], index=0, key="ui_img_format")
+        img_format = st.radio("カメラアイコンでの保存形式", ["svg", "png"], key="ui_img_format")
         col_w, col_h = st.columns(2)
         with col_w:
-            export_width = st.number_input("出力幅 (px)", min_value=200, max_value=3000, value=800, step=50, key="ui_export_width")
+            export_width = st.number_input("出力幅 (px)", min_value=200, max_value=3000, step=50, key="ui_export_width")
         with col_h:
-            export_height = st.number_input("出力高さ (px)", min_value=200, max_value=3000, value=400, step=50, key="ui_export_height")
+            export_height = st.number_input("出力高さ (px)", min_value=200, max_value=3000, step=50, key="ui_export_height")
+
+    render_preset_ui(
+        "nmr",
+        style_keys=list(style_defaults.keys()),
+        defaults=style_defaults,
+        color_keys=[f"color_{fn}" for fn in data_dict.keys()],
+    )
 
     st.sidebar.divider()
     st.sidebar.header("📝 テキストメモ (アノテーション)")
@@ -345,7 +388,7 @@ if data_dict:
         with st.sidebar.expander(f"メモ {i+1}"):
             show_ann = st.checkbox("このメモを表示する", value=True, key=f"ann_show_{i}")
             text = st.text_input(f"表示テキスト", value=f"Memo {i+1}", key=f"ann_text_{i}")
-            font_size = st.number_input("文字サイズ", min_value=8, max_value=40, value=14, step=1, key=f"ann_s_{i}")
+            font_size = st.number_input("文字サイズ", min_value=8, max_value=80, value=14, step=1, key=f"ann_s_{i}")
             color_ann = st.color_picker("文字色", value="#000000", key=f"ann_c_{i}")
 
             ann_x = st.slider("X座標（ppm）", min_value=float(x_range_min), max_value=float(x_range_max), value=float(x_range_max - (x_range_max - x_range_min)/2), step=0.1, key=f"ui_ann_x_{i}")
@@ -364,6 +407,16 @@ if data_dict:
 
     st.sidebar.header("⚙ 各データの設定 (色・Y軸オフセット)")
 
+    # 非表示中のファイルの設定ウィジェットは描画されず、Streamlitに値を破棄されてしまうため、
+    # 値を明示的に書き戻して再表示時にも設定(オフセット・色など)が残るようにする
+    per_file_prefixes = ["y_offset_pos_", "color_", "scale_", "peak_enable_", "peak_color_", "peak_dash_", "legend_input_"]
+    for filename in data_dict:
+        if filename not in ordered_files:
+            for prefix in per_file_prefixes:
+                k = f"{prefix}{filename}"
+                if k in st.session_state:
+                    st.session_state[k] = st.session_state[k]
+
     file_settings = {}
 
     for i, filename in enumerate(ordered_files):
@@ -379,7 +432,8 @@ if data_dict:
                 st.session_state[f"apply_fft_{filename}"] = apply_fft_new
                 st.rerun()
 
-            color = st.color_picker("線の色", value="#000000", key=f"color_{filename}")
+            init_default(f"color_{filename}", "#000000")
+            color = st.color_picker("線の色", key=f"color_{filename}")
 
             scale_intensity = st.number_input("強度倍率 (スケール)", value=1.0, step=0.1, format="%.2f", key=f"scale_{filename}")
 
@@ -388,11 +442,12 @@ if data_dict:
 
             default_y = float(-i * 1.5)
 
-            slider_key = f"y_offset_pos_{i}"
+            # 表示順ではなくファイルに紐付ける (並べ替え・非表示でオフセットが入れ替わらないように)
+            slider_key = f"y_offset_pos_{filename}"
             if slider_key not in st.session_state:
                 st.session_state[slider_key] = default_y
 
-            y_offset = st.slider("Y軸 近似オフセット間隔", min_value=float(-max_y_offset), max_value=float(max_y_offset), value=float(st.session_state[slider_key]), step=float(step_y), key=slider_key)
+            y_offset = st.slider("Y軸 近似オフセット間隔", min_value=float(-max_y_offset), max_value=float(max_y_offset), step=float(step_y), key=slider_key)
 
             st.markdown("##### 📍 ピークトップ線(任意)")
             peak_enable = st.checkbox("ピークトップ（縦線）を表示", value=False, key=f"peak_enable_{filename}")
@@ -505,7 +560,7 @@ if data_dict:
                 mode='lines',
                 line_shape='linear',
                 name=mapped_series_name,
-                line=dict(color=settings['color'], width=1.5),
+                line=dict(color=settings['color'], width=line_width),
                 cliponaxis=True,
                 hoverlabel=dict(namelength=-1)
             ))
@@ -548,13 +603,13 @@ if data_dict:
             x0=shape['x'], x1=shape['x'],
             y0=y_axis_min, y1=clipped_shape_y,
             yref="y", xref="x",
-            line=dict(width=1.0, dash=shape['dash'], color=shape['color']),
+            line=dict(width=peak_line_width, dash=shape['dash'], color=shape['color']),
             opacity=0.8
         )
 
     show_grid = False
     show_border = False
-    show_legend_final = (len(data_dict) >= 2) and show_legend_ui
+    show_legend_final = (len(ordered_files) >= 2) and show_legend_ui
 
     st.session_state["legend_pos_x"] = legend_x
     st.session_state["legend_pos_y"] = legend_y
@@ -567,7 +622,7 @@ if data_dict:
         legend=dict(
             yanchor="top", y=legend_y,
             xanchor="right", x=legend_x,
-            font=dict(size=14, color="black", family="Arial, sans-serif"),
+            font=dict(size=legend_font_size, color="black", family="Arial, sans-serif"),
             bgcolor="rgba(255,255,255,0.7)"
         )
     )
@@ -684,7 +739,8 @@ if data_dict:
                          and not k.startswith("uploaded_")
                          and not k.startswith("up_")
                          and not k.startswith("down_")
-                         and not k.startswith("btn_")}
+                         and not k.startswith("btn_")
+                         and not k.startswith("preset_")}
 
         project_data = {
             'data_dict': data_dict,

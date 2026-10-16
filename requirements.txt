@@ -1,5 +1,5 @@
 streamlit
 pandas
-plotly
+plotly==5.24.1
 nmrglue @ git+https://github.com/jjhelmus/nmrglue.git
 kaleido==0.2.1
