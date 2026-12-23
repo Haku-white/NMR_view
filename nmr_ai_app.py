@@ -4,6 +4,7 @@ import plotly.graph_objects as go
 import tempfile
 import os
 import pickle
+from safe_pickle import safe_loads
 import numpy as np
 import scipy
 from style_presets import init_default, render_preset_ui
@@ -86,12 +87,14 @@ def parse_nmr_file(file_content, filename, apply_fft=False):
             tmp.write(file_content)
             tmp_path = tmp.name
 
-        dic, data = ng.jeol.read(tmp_path)
-
         try:
-            os.remove(tmp_path)
-        except:
-            pass
+            dic, data = ng.jeol.read(tmp_path)
+        finally:
+            # 読み込みに失敗した場合も一時ファイルが残らないようにする
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
         udic = ng.jeol.guess_udic(dic, data)
         # 1Dデータであることを確認
@@ -202,7 +205,7 @@ data_dict = {}
 
 if project_file is not None:
     try:
-        project_data = pickle.loads(project_file.getvalue())
+        project_data = safe_loads(project_file.getvalue())
         data_dict = project_data.get('data_dict', {})
         loaded_state = project_data.get('session_state', {})
 
@@ -391,7 +394,11 @@ if data_dict:
             font_size = st.number_input("文字サイズ", min_value=8, max_value=80, value=14, step=1, key=f"ann_s_{i}")
             color_ann = st.color_picker("文字色", value="#000000", key=f"ann_c_{i}")
 
-            ann_x = st.slider("X座標（ppm）", min_value=float(x_range_min), max_value=float(x_range_max), value=float(x_range_max - (x_range_max - x_range_min)/2), step=0.1, key=f"ui_ann_x_{i}")
+            # 横軸範囲を変えたあとに、保存済みの位置が範囲外になるとスライダーがエラーになるため範囲内に収める
+            ann_x_key = f"ui_ann_x_{i}"
+            if ann_x_key in st.session_state:
+                st.session_state[ann_x_key] = min(max(float(st.session_state[ann_x_key]), float(x_range_min)), float(x_range_max))
+            ann_x = st.slider("X座標（ppm）", min_value=float(x_range_min), max_value=float(x_range_max), value=float(x_range_max - (x_range_max - x_range_min)/2), step=0.1, key=ann_x_key)
             ann_y = st.slider("Y座標 (高さ)", min_value=-0.5, max_value=10.0, value=st.session_state.get(f"ann_pos_y_{i}", 0.5), step=0.1, key=f"ui_ann_y_{i}")
 
             if show_ann:
@@ -409,7 +416,7 @@ if data_dict:
 
     # 非表示中のファイルの設定ウィジェットは描画されず、Streamlitに値を破棄されてしまうため、
     # 値を明示的に書き戻して再表示時にも設定(オフセット・色など)が残るようにする
-    per_file_prefixes = ["y_offset_pos_", "color_", "scale_", "peak_enable_", "peak_color_", "peak_dash_", "legend_input_"]
+    per_file_prefixes = ["y_offset_pos_", "color_", "scale_", "shift_", "peak_enable_", "peak_color_", "peak_dash_", "legend_input_"]
     for filename in data_dict:
         if filename not in ordered_files:
             for prefix in per_file_prefixes:
@@ -437,7 +444,11 @@ if data_dict:
 
             scale_intensity = st.number_input("強度倍率 (スケール)", value=1.0, step=0.1, format="%.2f", key=f"scale_{filename}")
 
-            max_y_offset = 20.0
+            shift_ppm = st.number_input("化学シフト補正 (ppm)", value=0.0, step=0.01, format="%.3f", key=f"shift_{filename}",
+                                        help="スペクトル全体を左右にずらします。例: CDCl3 の残留ピークが 7.24 に出ていたら +0.02 と入力すると 7.26 に合います。")
+
+            # ファイルが多いと初期値 (-1.5 x 順番) がスライダーの範囲外になりエラーになるため、本数に応じて広げる
+            max_y_offset = max(20.0, 1.5 * len(ordered_files) + 1.0)
             step_y = 0.1
 
             default_y = float(-i * 1.5)
@@ -446,6 +457,7 @@ if data_dict:
             slider_key = f"y_offset_pos_{filename}"
             if slider_key not in st.session_state:
                 st.session_state[slider_key] = default_y
+            st.session_state[slider_key] = min(max(float(st.session_state[slider_key]), -max_y_offset), max_y_offset)
 
             y_offset = st.slider("Y軸 近似オフセット間隔", min_value=float(-max_y_offset), max_value=float(max_y_offset), step=float(step_y), key=slider_key)
 
@@ -457,6 +469,7 @@ if data_dict:
             file_settings[filename] = {
                 'color': color,
                 'scale_intensity': scale_intensity,
+                'shift_ppm': shift_ppm,
                 'y_offset': y_offset,
                 'peak_enable': peak_enable,
                 'peak_color': peak_color,
@@ -480,6 +493,9 @@ if data_dict:
 
         mapped_series_name = st.session_state.get(f"legend_name_{filename}", data['series_name'])
         settings = file_settings[filename]
+
+        if settings.get('shift_ppm', 0.0):
+            df["Chemical Shift [ppm]"] = df["Chemical Shift [ppm]"] + settings['shift_ppm']
 
         if norm_enable:
             df = normalize_data_by_peak(df, float(norm_peak_min), float(norm_peak_max))
