@@ -28,6 +28,11 @@ _ALLOWED_NUMPY = {
     ("numpy._core.numeric", "_frombuffer"),
 }
 
+# pandas が文字列データを pyarrow で持っている場合 (pandas 3 系 + pyarrow) の復元に必要な名前
+_ALLOWED_PYARROW = {
+    "_restore_array", "py_buffer", "type_for_alias", "chunked_array", "ChunkedArray",
+}
+
 # pandas の内部モジュールのうち、データの復元とは関係のない (コードの評価やファイル入出力を行う) もの
 _BLOCKED_PANDAS_PREFIXES = (
     "pandas.io",
@@ -65,6 +70,8 @@ class _RestrictedUnpickler(pickle.Unpickler):
         if (module, name) in _ALLOWED_NUMPY:
             return super().find_class(module, name)
         if module.startswith("numpy.dtypes") and name.endswith("DType"):
+            return super().find_class(module, name)
+        if module == "pyarrow.lib" and name in _ALLOWED_PYARROW:
             return super().find_class(module, name)
         if _is_pandas_class(module, name):
             return super().find_class(module, name)
